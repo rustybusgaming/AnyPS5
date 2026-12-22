@@ -126,7 +126,6 @@ void DisplayWindow::create(std::uint32_t sourceWidth, std::uint32_t sourceHeight
     const auto fullscreenMode = ParseHostFullscreenMode(fullscreenSetting, &unrecognizedFullscreen);
     if (unrecognizedFullscreen) std::fprintf(stderr, "%s\n", HostFullscreenWarning(fullscreenSetting).c_str());
     const auto title = GetAppTitle_nid_postfix();
-    caption = title.value;
     compilingShaders = false;
     AgcDriverLockVulkanLoader_nid_postfix();
     const auto fullscreenFlag = fullscreenMode == HostFullscreenMode::Borderless ? static_cast<Uint32>(SDL_WINDOW_FULLSCREEN_DESKTOP) : 0u;
@@ -330,7 +329,12 @@ void Beat() noexcept {
 }
 
 void DisplayWindow::PushTitle() {
-    SDL_SetWindowTitle(window, compilingShaders ? (caption + " | Compiling shaders").c_str() : caption.c_str());
+    static const AppTitle title = GetAppTitle_nid_postfix();
+    const char* status = compilingShaders ? " | Compiling shaders" : "";
+    char text[224];
+    if (frameNum == 0) std::snprintf(text, sizeof(text), "%s%s", title.value, status);
+    else std::snprintf(text, sizeof(text), "%s | FPS: %.2f (%llu)%s", title.value, currentFps, static_cast<unsigned long long>(frameNum), status);
+    SDL_SetWindowTitle(window, text);
 }
 
 void DisplayWindow::SetCompilingShaders(bool active) {
@@ -341,10 +345,8 @@ void DisplayWindow::SetCompilingShaders(bool active) {
 
 void DisplayWindow::UpdateTitle() {
     require(window != nullptr, "window must exist before updating title");
-    static const AppTitle title = GetAppTitle_nid_postfix();
     static auto fpsStart = std::chrono::steady_clock::now();
     static std::uint64_t fpsFrames = 0;
-    static double currentFps = 0.0;
     const auto now = std::chrono::steady_clock::now();
     frame_watchdog::Beat();
     frameNum++;
@@ -357,12 +359,7 @@ void DisplayWindow::UpdateTitle() {
         fpsFrames = 0;
         fpsWindowClosed = true;
     }
-    if (WindowTitleUpdate::ShouldPush(frameNum, fpsWindowClosed)) {
-        char text[160];
-        std::snprintf(text, sizeof(text), "%s | FPS: %.2f (%llu)", title.value, currentFps, static_cast<unsigned long long>(frameNum));
-        caption = text;
-        PushTitle();
-    }
+    if (WindowTitleUpdate::ShouldPush(frameNum, fpsWindowClosed)) PushTitle();
     if (fullscreen) fullscreen->Refresh(MouseIsOpen_nid_no_patch());
     if (auto* telemetry = VideoOutTelemetry::Instance(); telemetry != nullptr && VideoOutTelemetry::SamplePresent(frameNum)) telemetry->EmitPresent(frameNum, currentFps);
 }
