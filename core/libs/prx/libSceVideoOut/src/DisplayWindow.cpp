@@ -126,6 +126,8 @@ void DisplayWindow::create(std::uint32_t sourceWidth, std::uint32_t sourceHeight
     const auto fullscreenMode = ParseHostFullscreenMode(fullscreenSetting, &unrecognizedFullscreen);
     if (unrecognizedFullscreen) std::fprintf(stderr, "%s\n", HostFullscreenWarning(fullscreenSetting).c_str());
     const auto title = GetAppTitle_nid_postfix();
+    caption = title.value;
+    compilingShaders = false;
     AgcDriverLockVulkanLoader_nid_postfix();
     const auto fullscreenFlag = fullscreenMode == HostFullscreenMode::Borderless ? static_cast<Uint32>(SDL_WINDOW_FULLSCREEN_DESKTOP) : 0u;
     auto vulkanFlag = static_cast<Uint32>(SDL_WINDOW_VULKAN);
@@ -327,6 +329,16 @@ void Beat() noexcept {
 
 }
 
+void DisplayWindow::PushTitle() {
+    SDL_SetWindowTitle(window, compilingShaders ? (caption + " | Compiling shaders").c_str() : caption.c_str());
+}
+
+void DisplayWindow::SetCompilingShaders(bool active) {
+    if (compilingShaders == active) return;
+    compilingShaders = active;
+    PushTitle();
+}
+
 void DisplayWindow::UpdateTitle() {
     require(window != nullptr, "window must exist before updating title");
     static const AppTitle title = GetAppTitle_nid_postfix();
@@ -348,7 +360,8 @@ void DisplayWindow::UpdateTitle() {
     if (WindowTitleUpdate::ShouldPush(frameNum, fpsWindowClosed)) {
         char text[160];
         std::snprintf(text, sizeof(text), "%s | FPS: %.2f (%llu)", title.value, currentFps, static_cast<unsigned long long>(frameNum));
-        SDL_SetWindowTitle(window, text);
+        caption = text;
+        PushTitle();
     }
     if (fullscreen) fullscreen->Refresh(MouseIsOpen_nid_no_patch());
     if (auto* telemetry = VideoOutTelemetry::Instance(); telemetry != nullptr && VideoOutTelemetry::SamplePresent(frameNum)) telemetry->EmitPresent(frameNum, currentFps);

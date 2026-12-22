@@ -1116,6 +1116,7 @@ void VideoOutDriver::presentLoop(std::stop_token token, std::promise<void>& star
             ImeSetHostClipboardSink_nid_no_patch(&copyHostClipboard);
         });
         bool windowCloseSeen = false;
+        auto nextShaderPoll = std::chrono::steady_clock::time_point::min();
         while (!token.stop_requested()) {
             {
                 std::unique_lock lock(flipQueue->mutex);
@@ -1148,6 +1149,12 @@ void VideoOutDriver::presentLoop(std::stop_token token, std::promise<void>& star
                     }
                 }
                 padInput->Update(window);
+                const auto now = std::chrono::steady_clock::now();
+                if (!HeadlessMode() && now >= nextShaderPoll) {
+                    nextShaderPoll = now + std::chrono::milliseconds(250);
+                    bool pending;
+                    if (AgcDriverShaderPreparationPending_nid_no_patch(pending)) window.SetCompilingShaders(pending);
+                }
                 updateDisplayRefreshRate();
                 return false;
             });

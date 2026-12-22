@@ -40,11 +40,13 @@ public:
     SDL_Window* Handle() const;
     void DrawableSize(std::uint32_t& width, std::uint32_t& height) const;
     void UpdateTitle();
+    void SetCompilingShaders(bool active);
     std::uint64_t FrameNumber() const { return frameNum; }
     void ToggleFullscreen();
     void ToggleBorderless();
 
 private:
+    void PushTitle();
     void create(std::uint32_t sourceWidth, std::uint32_t sourceHeight);
     void updateAspectRatio(std::uint32_t sourceWidth, std::uint32_t sourceHeight);
     void installSubclass();
@@ -56,6 +58,8 @@ private:
     static std::intptr_t windowProc(void* hwnd, unsigned int message, std::uintptr_t wParam, std::intptr_t lParam, std::uintptr_t subclassId, std::uintptr_t referenceData);
 
     SDL_Window* window = nullptr;
+    std::string caption;
+    bool compilingShaders = false;
     std::unique_ptr<IHostFullscreenWindow> hostWindow;
     std::unique_ptr<HostFullscreenState> fullscreen;
     std::uint32_t aspectWidth = 0;

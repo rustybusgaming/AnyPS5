@@ -1256,3 +1256,10 @@ OverlayRect PerformanceOverlay::RecordRects(VkCommandBuffer commands, std::size_
 extern "C" void AgcDriverTogglePerformanceOverlay_nid_postfix() {
     AgcDriver::PerformanceOverlay::Toggle();
 }
+
+extern "C" bool AgcDriverShaderPreparationPending_nid_no_patch(bool& pending) {
+    const auto count = AgcDriver::DriverDetail::RegistrationPreparationsPending();
+    if (!count) return false;
+    pending = *count != 0;
+    return true;
+}
