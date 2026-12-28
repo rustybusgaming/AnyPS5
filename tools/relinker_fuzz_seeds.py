@@ -1,6 +1,9 @@
 import argparse
+import errno
 import importlib
 import inspect
+import io
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -73,6 +76,32 @@ def self_seeds():
             yield f"{name}-{magic:08x}", bytes(wrap(data, magic))
 
 
+def write_stdout(text):
+    if sys.stdout is None:
+        return
+    try:
+        sys.stdout.write(text)
+        sys.stdout.flush()
+    except OSError as error:
+        if not (isinstance(error, BrokenPipeError) or (sys.platform == "win32" and error.errno == errno.EINVAL)):
+            raise
+        redirected = False
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+        except OSError:
+            devnull = None
+        if devnull is not None:
+            try:
+                os.dup2(devnull, sys.stdout.fileno())
+                redirected = True
+            except (AttributeError, OSError, ValueError):
+                pass
+            finally:
+                os.close(devnull)
+        if not redirected:
+            sys.stdout = io.StringIO()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Write relinker test fixtures as seeds of a relinker fuzzer")
     parser.add_argument("output", type=Path)
@@ -105,7 +134,7 @@ def main(argv=None):
             count += 1
     except OSError as error:
         parser.error(str(error))
-    print(f"{count} seeds written to {arguments.output}")
+    write_stdout(f"{count} seeds written to {arguments.output}\n")
     return 0
 
 
