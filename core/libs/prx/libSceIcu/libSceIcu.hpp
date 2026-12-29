@@ -80,6 +80,7 @@
 #include "Search.hpp"
 #include "Character.hpp"
 #include "Configuration.hpp"
+#include "Trace.hpp"
 #include "DataInfo.hpp"
 #include "DataSwapper.hpp"
 
