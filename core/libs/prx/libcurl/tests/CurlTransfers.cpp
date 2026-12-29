@@ -50,6 +50,13 @@ extern "C" int CurlHostNonblock_nid_no_patch(curl_socket_t socket, int nonblocki
 extern "C" int CurlSocketNonblock_nid_no_patch(curl_socket_t socket, int nonblocking) {
     return CurlHostNonblock_nid_no_patch(socket, nonblocking);
 }
+extern "C" CURLcode Curl_getformdata(CURL* easy, curl_mimepart* form, curl_httppost* post, curl_read_callback read);
+extern "C" CURLcode CurlFormData_nid_no_patch(CURL* easy, curl_mimepart* form, curl_httppost* post, curl_read_callback read) {
+    return Curl_getformdata(easy, form, post, read);
+}
+extern "C" CURLcode CurlFormFile_nid_no_patch(curl_mimepart* part, const char* filename) {
+    return ::curl_mime_filedata(part, filename);
+}
 #endif
 
 static void Require(bool value, std::source_location location = std::source_location::current()) {
