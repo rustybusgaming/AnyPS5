@@ -165,6 +165,7 @@ struct CollateVtable {
 void TestFacets() {
     const Locale named("C");
     for (auto* const id : {&_ZNSt3__15ctypeIcE2idE_nid_postfix, &_ZNSt3__18numpunctIcE2idE_nid_postfix, &_ZNSt3__18numpunctIwE2idE_nid_postfix,
+                           &_ZNSt3__18messagesIcE2idE_nid_postfix,
                            &_ZNSt3__17codecvtIcc11__mbstate_tE2idE_nid_postfix,
                            &_ZNSt3__17num_putIcNS_19ostreambuf_iteratorIcNS_11char_traitsIcEEEEE2idE_nid_postfix})
         Require(Use(named.value, *id) == Use(Classic(), *id));

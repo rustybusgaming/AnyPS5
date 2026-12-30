@@ -1,6 +1,7 @@
 #include "prx/libc/include/Api.hpp"
 #include "prx/libc/include/General.hpp"
 #include "prx/libc/include/GuestLocale.hpp"
+#include "prx/libc/include/LibcxxFilesystem.hpp"
 
 #include <algorithm>
 #include <array>
@@ -16,7 +17,9 @@ struct TypeInfoVtable;
 }
 
 extern "C" {
+extern LibcException::TypeInfoVtable _ZTVN10__cxxabiv117__class_type_infoE_nid_postfix;
 extern LibcException::TypeInfoVtable _ZTVN10__cxxabiv120__si_class_type_infoE_nid_postfix;
+extern LibcException::TypeInfoVtable _ZTVN10__cxxabiv121__vmi_class_type_infoE_nid_postfix;
 }
 
 namespace GuestLocale {
@@ -58,8 +61,12 @@ constexpr LibcxxFacetVtable ClassicFacetBase{
     _ZNSt3__16locale5facetD2Ev_nid_postfix, DeleteClassicFacet, _ZNSt3__16locale5facet16__on_zero_sharedEv_nid_postfix,
 };
 
+const void* const* TypeVtable(const LibcException::TypeInfoVtable& vtable) {
+    return reinterpret_cast<const void* const*>(&vtable) + 2;
+}
+
 const void* const* SingleBaseTypeVtable() {
-    return reinterpret_cast<const void* const*>(&_ZTVN10__cxxabiv120__si_class_type_infoE_nid_postfix) + 2;
+    return TypeVtable(_ZTVN10__cxxabiv120__si_class_type_infoE_nid_postfix);
 }
 
 template<typename TChar>
@@ -286,6 +293,46 @@ const CollateVtable<TChar> ClassicCollateVtable{
     ClassicCollateCompare<TChar>, ClassicCollateTransform<TChar>, ClassicCollateHash<TChar>,
 };
 
+constexpr std::int64_t NoCatalog = -1;
+constexpr std::intptr_t PublicBase = 2;
+
+std::int64_t APS5_VABI MessagesOpen(const LibcxxFacet*, const void*, const GuestLocale::LibcxxLocale*) {
+    return NoCatalog;
+}
+
+void* APS5_VABI MessagesGet(void* result, const LibcxxFacet*, std::int64_t, int, int, const void* fallback) {
+    const auto text = LibcxxFilesystem::ReadPath(fallback, "std::__1::messages<char>::do_get").text;
+    LibcxxFilesystem::WritePath(result, text, LibcxxFilesystem::RecommendCapacity(text.size()), "std::__1::messages<char>::do_get");
+    return result;
+}
+
+void APS5_VABI MessagesClose(const LibcxxFacet*, std::int64_t) {}
+
+struct MessagesVtable {
+    std::intptr_t offsetToTop;
+    const LibcException::MultipleTypeRecord<2>* type;
+    LibcxxFacetVtable base;
+    std::int64_t (APS5_VABI *open)(const LibcxxFacet*, const void*, const GuestLocale::LibcxxLocale*);
+    void* (APS5_VABI *get)(void*, const LibcxxFacet*, std::int64_t, int, int, const void*);
+    void (APS5_VABI *close)(const LibcxxFacet*, std::int64_t);
+};
+
+static_assert(offsetof(MessagesVtable, open) - offsetof(MessagesVtable, base) == 0x18);
+static_assert(offsetof(MessagesVtable, close) - offsetof(MessagesVtable, base) == 0x28);
+
+const LibcException::TypeRecord MessagesBaseType{
+    TypeVtable(_ZTVN10__cxxabiv117__class_type_infoE_nid_postfix), "NSt3__113messages_baseE", nullptr,
+};
+
+const LibcException::MultipleTypeRecord<2> ClassicMessagesType{
+    TypeVtable(_ZTVN10__cxxabiv121__vmi_class_type_infoE_nid_postfix), "NSt3__18messagesIcEE", 0, 2,
+    {{&_ZTINSt3__16locale5facetE_nid_postfix, PublicBase}, {&MessagesBaseType, PublicBase}},
+};
+
+const MessagesVtable ClassicMessagesVtable{
+    0, &ClassicMessagesType, ClassicFacetBase, MessagesOpen, MessagesGet, MessagesClose,
+};
+
 }
 
 namespace GuestLocale {
@@ -295,10 +342,12 @@ LibcxxFacet* LibcxxClassicFacet_nid_no_patch(LibcxxLocaleId* id) {
     static ClassicNumpunctFacet<char16_t> wideNumpunct{{&ClassicWideNumpunctVtable.base, 1}, u'.', u',', {}};
     static LibcxxFacet narrowCollate{&ClassicCollateVtable<char>.base, 1};
     static LibcxxFacet wideCollate{&ClassicCollateVtable<char16_t>.base, 1};
+    static LibcxxFacet messages{&ClassicMessagesVtable.base, 1};
     if (id == &_ZNSt3__18numpunctIcE2idE_nid_postfix) return &narrowNumpunct.base;
     if (id == &_ZNSt3__18numpunctIwE2idE_nid_postfix) return &wideNumpunct.base;
     if (id == &_ZNSt3__17collateIcE2idE_nid_postfix) return &narrowCollate;
     if (id == &_ZNSt3__17collateIwE2idE_nid_postfix) return &wideCollate;
+    if (id == &_ZNSt3__18messagesIcE2idE_nid_postfix) return &messages;
     if (id == &_ZNSt3__15ctypeIwE2idE_nid_postfix) return LibcxxClassicWideCtype_nid_no_patch();
     return nullptr;
 }
