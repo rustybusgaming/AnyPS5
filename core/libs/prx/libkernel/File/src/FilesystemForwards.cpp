@@ -1,4 +1,5 @@
 #include "prx/libkernel/include/Api.hpp"
+#include "prx/libkernel/include/LibKernelSysProviders.hpp"
 #include "prx/libkernel/File/include/File.hpp"
 #include "prx/libc/include/FilesystemForwards.hpp"
 
@@ -27,6 +28,9 @@ struct FilesystemForwardsRegistration {
             sceKernelFtruncate,
             mkdir_nid_postfix,
             KernelLchmod_nid_no_patch,
+            readlink_nid_no_patch,
+            symlink_nid_no_patch,
+            link_nid_no_patch,
         };
         RegisterFilesystemForwards_nid_no_patch(&forwards);
     }

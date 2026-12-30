@@ -29,6 +29,9 @@ constexpr int NotDirectory = 20;
 constexpr int IsDirectory = 21;
 constexpr int NotSupported = 45;
 constexpr int FunctionNotSupported = 78;
+#ifndef _WIN32
+constexpr int ValueTooLarge = 84;
+#endif
 constexpr int KernelIoError = static_cast<int>(0x80020005u);
 
 constexpr std::uint16_t None = 0;
@@ -286,23 +289,81 @@ void CheckDispatch() {
     RequireMissing("copy");
 }
 
-template <typename TOperation>
-void RequireNotImplemented(TOperation operation, const std::string& name) {
-    std::string failure;
-    try {
-        operation();
-    } catch (const std::exception& error) {
-        failure = error.what();
-    }
-    Require(failure == "std::filesystem::copy: " + name + " not implemented", name + " must report that it is not implemented: " + failure);
+template <typename TChange>
+void WithCopyForwards(TChange change, const std::string& from, const std::string& to, std::uint16_t options, int error) {
+    const auto* registered = RegisteredFilesystemForwards_nid_no_patch();
+    auto forwards = *registered;
+    change(forwards);
+    RegisterFilesystemForwards_nid_no_patch(&forwards);
+    ErrorCode code;
+    Copy(GuestPath(from), GuestPath(to), options, &code);
+    RegisterFilesystemForwards_nid_no_patch(registered);
+    RequireError(code, error, "__copy " + from + " " + to + " with replaced kernel calls");
+}
+
+std::string linkTarget;
+std::string linkPath;
+std::string readTarget;
+
+int APS5_VABI RecordLink(const char* target, const char* path) {
+    linkTarget = target;
+    linkPath = path;
+    return 0;
+}
+
+int APS5_VABI FailLink(const char*, const char*) {
+    *__error_nid_postfix() = NotSupported;
+    return -1;
+}
+
+int APS5_VABI UnexpectedLink(const char*, const char*) { std::abort(); }
+
+std::int64_t APS5_VABI ReadTarget(const char* path, char* buffer, std::size_t size) {
+    Require(std::string(path) == "link" && size == 1025, "readlink was called with an unexpected path or size");
+    const auto count = readTarget.size() < size ? readTarget.size() : size;
+    std::memcpy(buffer, readTarget.data(), count);
+    return static_cast<std::int64_t>(count);
+}
+
+void CheckHardLinks() {
+    const auto count = [](const std::string& path) { return std::filesystem::hard_link_count(host / path); };
+    RequireCopy("source", "hard", CreateHardLinks, 0);
+    Require(count("source") == 2 && std::filesystem::equivalent(host / "source", host / "hard"), "create_hard_links did not link the file");
+    RequireCopy("source", "hard", CreateHardLinks, FunctionNotSupported);
+    RequireCopy("source", "single", CreateHardLinks, Exists);
+    RequireCopy("source", "directory", CreateHardLinks, Exists);
+    RequireCopy("source", "missing/hard", CreateHardLinks, NoSuchFile);
+    RequireCopy("missing", "copy", CreateHardLinks, NoSuchFile);
+    RequireCopy("source", "copy", CreateHardLinks | DirectoriesOnly, 0);
+    RequireMissing("copy");
+    RequireCopy("tree", "hard tree", CreateHardLinks | Recursive, 0);
+    Require(std::filesystem::equivalent(host / "tree/inner/two", host / "hard tree/inner/two"), "a recursive copy did not link the files");
+    Require(std::filesystem::is_directory(host / "hard tree/inner/empty"), "a recursive copy with hard links lost a directory");
+    WithCopyForwards([](auto& forwards) { forwards.link = RecordLink; forwards.symlink = UnexpectedLink; }, "source", "copy", CreateHardLinks, 0);
+    Require(linkTarget == "source" && linkPath == "copy", "link was called with unexpected paths");
+    WithCopyForwards([](auto& forwards) { forwards.link = FailLink; }, "source", "copy", CreateHardLinks, NotSupported);
+    WithCopyForwards([](auto& forwards) { forwards.symlink = RecordLink; forwards.link = UnexpectedLink; }, "tree/one", "copy", CreateSymlinks | CreateHardLinks, 0);
+    Require(linkTarget == "tree/one" && linkPath == "copy", "symlink was called with unexpected paths");
+    WithCopyForwards([](auto& forwards) { forwards.symlink = FailLink; }, "source", "copy", CreateSymlinks, NotSupported);
+    RequireMissing("copy");
 }
 
 void CheckLinks() {
-    ErrorCode code;
-    RequireNotImplemented([&] { Copy(GuestPath("source"), GuestPath("copy"), CreateSymlinks, &code); }, "copy_options::create_symlinks");
-    RequireNotImplemented([&] { Copy(GuestPath("source"), GuestPath("copy"), CreateHardLinks, &code); }, "copy_options::create_hard_links");
-    RequireMissing("copy");
+    CheckHardLinks();
 #ifndef _WIN32
+    const auto isLink = [](const std::string& path) { return std::filesystem::is_symlink(std::filesystem::symlink_status(host / path)); };
+    const auto target = [](const std::string& path) { return std::filesystem::read_symlink(host / path).string(); };
+    RequireCopy("source", "symbolic", CreateSymlinks, 0);
+    Require(isLink("symbolic") && target("symbolic") == "source", "create_symlinks did not link the file");
+    RequireContents("symbolic", "new");
+    RequireCopy("source", "single", CreateSymlinks, Exists);
+    RequireCopy("source", "missing/symbolic", CreateSymlinks, NoSuchFile);
+    RequireCopy("source", "copy", CreateSymlinks | DirectoriesOnly, 0);
+    RequireMissing("copy");
+    RequireCopy("source", "both", CreateSymlinks | CreateHardLinks, 0);
+    Require(isLink("both"), "create_symlinks must come before create_hard_links");
+    RequireCopy("symbolic", "relinked", CreateSymlinks, 0);
+    Require(isLink("relinked") && target("relinked") == "source", "create_symlinks did not copy a link");
     std::filesystem::create_symlink("source", host / "link");
     RequireCopy("link", "followed", None, 0);
     Require(std::filesystem::is_regular_file(std::filesystem::symlink_status(host / "followed")), "a followed link was not copied as a file");
@@ -314,10 +375,51 @@ void CheckLinks() {
     RequireCopy("link", "link", SkipSymlinks, FunctionNotSupported);
     std::filesystem::create_symlink("source", host / "link2");
     RequireCopy("link", "link2", SkipSymlinks, 0);
-    RequireNotImplemented([&] { Copy(GuestPath("link"), GuestPath("copy"), CopySymlinks, &code); }, "copying a symbolic link");
-    RequireMissing("copy");
+    RequireCopy("link", "copied link", CopySymlinks, 0);
+    Require(isLink("copied link") && target("copied link") == "source", "copy_symlinks did not copy the link");
     std::filesystem::create_symlink("nowhere", host / "dangling");
     RequireCopy("dangling", "copy", None, NoSuchFile);
+    RequireMissing("copy");
+    RequireCopy("dangling", "copied dangling", CopySymlinks, 0);
+    Require(isLink("copied dangling") && target("copied dangling") == "nowhere", "copy_symlinks did not copy a dangling link");
+    RequireCopy("link", "missing/copy", CopySymlinks, NoSuchFile);
+
+    std::filesystem::create_directories(host / "linked/inner");
+    Write("linked/file", "text");
+    std::filesystem::create_symlink("file", host / "linked/link");
+    std::filesystem::create_directory_symlink("inner", host / "linked/folder");
+    std::filesystem::create_symlink("../file", host / "linked/inner/up");
+    RequireCopy("linked", "linked copy", Recursive | CopySymlinks, 0);
+    Require(target("linked copy/link") == "file" && target("linked copy/folder") == "inner" && target("linked copy/inner/up") == "../file",
+        "a recursive copy did not copy the links");
+    RequireContents("linked copy/inner/up", "text");
+
+    const auto replaceTarget = [](auto& forwards) {
+        forwards.readlink = ReadTarget;
+        forwards.symlink = RecordLink;
+    };
+    for (const std::string& text : {std::string("short"), std::string(1024, 'a')}) {
+        readTarget = text;
+        WithCopyForwards(replaceTarget, "link", "copy", CopySymlinks, 0);
+        Require(linkTarget == text && linkPath == "copy", "the target of a copied link changed");
+    }
+    readTarget = std::string("cut\0off", 7);
+    WithCopyForwards(replaceTarget, "link", "copy", CopySymlinks, 0);
+    Require(linkTarget == "cut", "a link target must end at its first zero byte");
+    for (const std::size_t size : {1025u, 2000u}) {
+        readTarget = std::string(size, 'a');
+        linkTarget = "unchanged";
+        WithCopyForwards(replaceTarget, "link", "copy", CopySymlinks, ValueTooLarge);
+        Require(linkTarget == "unchanged", "a link was created from an overlong target");
+    }
+    WithCopyForwards([](auto& forwards) {
+        forwards.readlink = [](const char*, char*, std::size_t) APS5_VABI -> std::int64_t {
+            *__error_nid_postfix() = IoError;
+            return -1;
+        };
+        forwards.symlink = UnexpectedLink;
+    }, "link", "copy", CopySymlinks, IoError);
+    RequireMissing("copy");
 #endif
 }
 
@@ -366,6 +468,22 @@ void CheckExceptions() {
         "filesystem error: in copy: Is a directory [\"tree\"] [\"deep\"]");
     RequireThrown([] { Copy(GuestPath("tree"), GuestPath("missing/copy"), Recursive, nullptr); },
         "filesystem error: in create_directory: No such file or directory [\"missing/copy\"] [\"tree\"]");
+    RequireThrown([] { Copy(GuestPath("source"), GuestPath("missing/hard"), CreateHardLinks, nullptr); },
+        "filesystem error: in create_hard_link: No such file or directory [\"source\"] [\"missing/hard\"]");
+#ifndef _WIN32
+    RequireThrown([] { Copy(GuestPath("source"), GuestPath("single"), CreateSymlinks, nullptr); },
+        "filesystem error: in create_symlink: File exists [\"source\"] [\"single\"]");
+    RequireThrown([] { Copy(GuestPath("link"), GuestPath("missing/copy"), CopySymlinks, nullptr); },
+        "filesystem error: in create_symlink: No such file or directory [\"source\"] [\"missing/copy\"]");
+    readTarget = std::string(1025, 'a');
+    const auto* registered = RegisteredFilesystemForwards_nid_no_patch();
+    auto forwards = *registered;
+    forwards.readlink = ReadTarget;
+    RegisterFilesystemForwards_nid_no_patch(&forwards);
+    RequireThrown([] { Copy(GuestPath("link"), GuestPath("copy"), CopySymlinks, nullptr); },
+        "filesystem error: in read_symlink: Value too large to be stored in data type [\"link\"]");
+    RegisterFilesystemForwards_nid_no_patch(registered);
+#endif
     Copy(GuestPath("source"), GuestPath("without error"), None, nullptr);
     RequireContents("without error", "new");
 }

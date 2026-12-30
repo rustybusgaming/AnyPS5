@@ -723,4 +723,10 @@ int APS5_VABI sceKernelGetModuleInfo2_nid_no_patch(KernelModule handle, ModuleIn
 int APS5_VABI sceKernelGetModuleList2_nid_no_patch(KernelModule* handles, std::size_t count, std::size_t* actual);
 int64_t APS5_VABI fstat_nid_no_patch(int d, FileStat* sb);
 
+std::int64_t APS5_VABI readlink_nid_no_patch(const char* path, char* buffer, std::size_t size);
+std::int64_t APS5_VABI readlinkat_nid_no_patch(int fd, const char* path, char* buffer, std::size_t size);
+int APS5_VABI link_nid_no_patch(const char* existing, const char* created);
+int APS5_VABI linkat_nid_no_patch(int fd1, const char* path1, int fd2, const char* path2, int flag);
+int APS5_VABI symlink_nid_no_patch(const char* target, const char* created);
+int APS5_VABI symlinkat_nid_no_patch(const char* target, int directory, const char* created);
 }
