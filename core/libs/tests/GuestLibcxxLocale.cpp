@@ -172,15 +172,6 @@ void RequireBadCast(const GuestLibcxxLocale& locale, GuestLocale::LibcxxLocaleId
     REQUIRE(caught);
 }
 
-void RequireUnprovided(const GuestLibcxxLocale& locale, GuestLocale::LibcxxLocaleId& id) {
-    const std::uint64_t before = NotImplementedCalls_nid_no_patch();
-    bool caught = false;
-    try { UseFacet(locale, id); }
-    catch (const std::runtime_error&) { caught = true; }
-    REQUIRE(caught);
-    REQUIRE(NotImplementedCalls_nid_no_patch() == before + 1);
-}
-
 template<typename TCall>
 void RequireInvalid(TCall call) {
     bool caught = false;
@@ -217,11 +208,8 @@ void CheckClassic() {
             REQUIRE(facet != nullptr);
             const auto* const type = reinterpret_cast<const void* const*>(facet->vtable)[-1];
             REQUIRE(type == &_ZTINSt3__17codecvtIcc11__mbstate_tEE_nid_postfix);
-        } else if (id == &_ZNSt3__17collateIcE2idE_nid_postfix || id == &_ZNSt3__18numpunctIcE2idE_nid_postfix ||
-                   id == &_ZNSt3__18numpunctIwE2idE_nid_postfix) {
-            REQUIRE(UseFacet(classic, *id) != nullptr);
         } else {
-            RequireUnprovided(classic, *id);
+            REQUIRE(UseFacet(classic, *id) != nullptr);
         }
     }
     REQUIRE(!HasFacet(classic, guestFacetId));
@@ -486,7 +474,7 @@ void CheckStandardSlotReplacement() {
     REQUIRE(UseFacet(Classic(), ctypeId) == classicFacet);
     REQUIRE(UseFacet(installed, numPutId) == classicNumPut);
     REQUIRE(classicNumPut->sharedOwners == numPutOwners);
-    RequireUnprovided(installed, _ZNSt3__18messagesIcE2idE_nid_postfix);
+    REQUIRE(UseFacet(installed, _ZNSt3__18messagesIcE2idE_nid_postfix) == UseFacet(Classic(), _ZNSt3__18messagesIcE2idE_nid_postfix));
     const int before = zeroSharedCalls;
     Destroy(installed);
     REQUIRE(zeroSharedCalls == before + 1 && zeroSharedFacet == &facet);
@@ -1002,6 +990,18 @@ void CheckClassicNumpunct() {
     REQUIRE(narrow->sharedOwners == 1 && wide->sharedOwners == 1);
 }
 
+GuestLibcxxString MakeNarrowString(std::string_view text) {
+    GuestLibcxxString result {};
+    if (text.size() <= 22) {
+        result.bytes[0] = static_cast<unsigned char>(text.size() << 1);
+        std::memcpy(result.bytes.data() + 1, text.data(), text.size());
+        return result;
+    }
+    const std::array<std::uint64_t, 3> header {(text.size() + 16) / 16 * 16 | 1, text.size(), reinterpret_cast<std::uint64_t>(text.data())};
+    std::memcpy(result.bytes.data(), header.data(), sizeof(header));
+    return result;
+}
+
 using Compare = int (APS5_VABI*)(const GuestLocale::LibcxxFacet*, const char*, const char*, const char*, const char*);
 using Transform = void* (APS5_VABI*)(void*, const GuestLocale::LibcxxFacet*, const char*, const char*);
 using Hash = std::int64_t (APS5_VABI*)(const GuestLocale::LibcxxFacet*, const char*, const char*);
@@ -1049,6 +1049,55 @@ void RequireFault(TCall call) {
     try { call(); }
     catch (const std::runtime_error& error) { caught = std::string_view(error.what()).find("faults on") != std::string_view::npos; }
     REQUIRE(caught);
+}
+
+void CheckClassicMessages() {
+    using Open = std::int64_t (APS5_VABI*)(const GuestLocale::LibcxxFacet*, const void*, const GuestLocale::LibcxxLocale*);
+    using Get = void* (APS5_VABI*)(void*, const GuestLocale::LibcxxFacet*, std::int64_t, int, int, const void*);
+    using Close = void (APS5_VABI*)(const GuestLocale::LibcxxFacet*, std::int64_t);
+    const auto* messages = UseFacet(Classic(), _ZNSt3__18messagesIcE2idE_nid_postfix);
+    REQUIRE(std::strcmp(TypeName(messages), "NSt3__18messagesIcEE") == 0);
+    REQUIRE(reinterpret_cast<const std::intptr_t*>(messages->vtable)[-2] == 0 && messages->sharedOwners == 1);
+    const auto* type = static_cast<const LibcException::MultipleTypeRecord<2>*>(reinterpret_cast<const void* const*>(messages->vtable)[-1]);
+    REQUIRE(type->flags == 0 && type->baseCount == 2);
+    REQUIRE(type->bases[0].type == &_ZTINSt3__16locale5facetE_nid_postfix && type->bases[0].offsetFlags == 2);
+    REQUIRE(std::strcmp(type->bases[1].type->name, "NSt3__113messages_baseE") == 0 && type->bases[1].offsetFlags == 2);
+    const auto* const facetClass = reinterpret_cast<const __cxxabiv1::__class_type_info*>(&_ZTINSt3__16locale5facetE_nid_postfix);
+    REQUIRE(__dynamic_cast_nid_postfix(messages, facetClass, reinterpret_cast<const __cxxabiv1::__class_type_info*>(type), 0) == messages);
+    const auto* const collate = UseFacet(Classic(), _ZNSt3__17collateIcE2idE_nid_postfix);
+    REQUIRE(__dynamic_cast_nid_postfix(collate, facetClass, reinterpret_cast<const __cxxabiv1::__class_type_info*>(type), 0) == nullptr);
+
+    const GuestLibcxxString name = MakeNarrowString("catalog");
+    REQUIRE(Slot<Open>(messages, 0x18)(messages, &name, &Classic()) == -1);
+    const std::string_view longText = "the default message is longer than a short string";
+    for (const std::string_view text : {std::string_view(""), std::string_view("default"), std::string_view("a\0b", 3), longText.substr(0, 22)}) {
+        const GuestLibcxxString fallback = MakeNarrowString(text);
+        GuestLibcxxString result {};
+        result.bytes.fill(0xa5);
+        REQUIRE(Slot<Get>(messages, 0x20)(&result, messages, -1, 1, 2, &fallback) == &result);
+        RequireNarrowString(result, text);
+    }
+    for (const std::string_view text : {longText.substr(0, 23), longText.substr(0, 31), longText.substr(0, 32), longText}) {
+        const GuestLibcxxString fallback = MakeNarrowString(text);
+        std::array<std::uint64_t, 3> result {};
+        const long allocationsBefore = heapAllocations;
+        REQUIRE(Slot<Get>(messages, 0x20)(result.data(), messages, 7, 0, 0, &fallback) == result.data());
+        REQUIRE(result[0] == ((text.size() + 16) / 16 * 16 | 1) && result[1] == text.size());
+        auto* const data = reinterpret_cast<char*>(result[2]);
+        REQUIRE(data != text.data() && std::memcmp(data, text.data(), text.size()) == 0 && data[text.size()] == 0);
+        REQUIRE(heapAllocations == allocationsBefore + 1);
+        _ZdlPv_nid_postfix(data);
+        REQUIRE(heapAllocations == allocationsBefore);
+    }
+    NoAccessTail pages;
+    GuestLibcxxString result {};
+    RequireFault([&] { Slot<Get>(messages, 0x20)(&result, messages, -1, 0, 0, pages.Readable(1)); });
+    const GuestLibcxxString longFallback = MakeNarrowString(longText);
+    const long allocationsBefore = heapAllocations;
+    RequireFault([&] { Slot<Get>(messages, 0x20)(pages.Readable(1), messages, -1, 0, 0, &longFallback); });
+    REQUIRE(heapAllocations == allocationsBefore);
+    Slot<Close>(messages, 0x28)(messages, -1);
+    REQUIRE(messages->sharedOwners == 1);
 }
 
 void CheckClassicCollate() {
@@ -1132,6 +1181,7 @@ int main() {
     CheckClassicCtype();
     CheckClassicNumpunct();
     CheckClassicCollate();
+    CheckClassicMessages();
     CheckDefaultCopyAssign();
     CheckInstalledFacet();
     CheckStandardSlotReplacement();

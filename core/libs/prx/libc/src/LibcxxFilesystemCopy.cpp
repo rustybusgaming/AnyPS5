@@ -12,6 +12,7 @@
 #include "prx/libc/include/GuestDirectory.hpp"
 #include "prx/libc/include/LibcxxFilesystem.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -36,8 +37,10 @@ constexpr int NotDirectory = 20;
 constexpr int IsDirectory = 21;
 constexpr int NotSupported = 45;
 constexpr int FunctionNotSupported = 78;
+constexpr int ValueTooLarge = 84;
 constexpr std::uint32_t KernelErrnoMask = 0xffffu;
 constexpr std::size_t CopyBlock = 0x10000;
+constexpr std::size_t LinkCapacity = 1025;
 
 constexpr int OpenSourceFlags = 0x4;
 constexpr int OpenTargetFlags = 0x1;
@@ -191,6 +194,24 @@ std::optional<bool> CopyFile(const std::string& from, const std::string& to, std
     return true;
 }
 
+bool CreateLink(int (APS5_VABI* create)(const char*, const char*), const char* operation, const std::string& from, const std::string& to, void* error, const char* caller) {
+    const ErrorReporter reporter(caller, operation, error, &from, &to);
+    if (create(from.c_str(), to.c_str()) == 0) return true;
+    reporter.Report(*__error_nid_postfix());
+    return false;
+}
+
+bool CopySymlink(const std::string& from, const std::string& to, void* error, const char* caller) {
+    const ErrorReporter reporter(caller, "read_symlink", error, &from);
+    std::array<char, LinkCapacity> target{};
+    const auto size = Kernel().readlink(from.c_str(), target.data(), target.size());
+    if (size < 0 || size >= static_cast<std::int64_t>(target.size())) {
+        reporter.Report(size < 0 ? *__error_nid_postfix() : ValueTooLarge);
+        return false;
+    }
+    return CreateLink(Kernel().symlink, "create_symlink", target.data(), to, error, caller);
+}
+
 bool CreateDirectoryLike(const std::string& path, const std::string& model, void* error, const char* caller) {
     const ErrorReporter reporter(caller, "create_directory", error, &path, &model);
     const auto attributes = Inspect(model);
@@ -251,12 +272,12 @@ bool Copy(const std::string& from, const std::string& to, std::uint16_t options,
     if (source.type == FileType::Symlink) {
         if ((options & OptionSkipSymlinks) != 0) return true;
         if (Present(target)) return fail(Exists);
-        NotImplemented_nid_no_patch("std::filesystem::copy: copying a symbolic link");
+        return CopySymlink(from, to, error, caller);
     }
     if (source.type == FileType::Regular) {
         if ((options & OptionDirectoriesOnly) != 0) return true;
-        if ((options & OptionCreateSymlinks) != 0) NotImplemented_nid_no_patch("std::filesystem::copy: copy_options::create_symlinks");
-        if ((options & OptionCreateHardLinks) != 0) NotImplemented_nid_no_patch("std::filesystem::copy: copy_options::create_hard_links");
+        if ((options & OptionCreateSymlinks) != 0) return CreateLink(Kernel().symlink, "create_symlink", from, to, error, caller);
+        if ((options & OptionCreateHardLinks) != 0) return CreateLink(Kernel().link, "create_hard_link", from, to, error, caller);
         const auto destination = target.type == FileType::Directory ? Join(to, from.substr(from.rfind('/') + 1)) : to;
         return CopyFile(from, destination, options, error, caller).has_value();
     }
