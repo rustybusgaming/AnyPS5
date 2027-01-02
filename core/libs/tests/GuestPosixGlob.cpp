@@ -37,7 +37,7 @@ constexpr int GlobNomagic = 0x0200;
 constexpr int GlobQuote = 0x0400;
 constexpr int GlobTilde = 0x0800;
 constexpr int GlobLimit = 0x1000;
-constexpr int GlobUnknown = 0x4000;
+constexpr int GlobNoescape = 0x2000;
 constexpr int GlobNomatch = -3;
 constexpr int GlobAborted = -2;
 constexpr int GlobNospace = -1;
@@ -444,15 +444,90 @@ void TestNosortKeepsAllMatches() {
     globfree_nid_postfix(&glob);
 }
 
-void TestUnsupportedFlagThrows() {
+void RequireBrace(const std::string& pattern, int flags, const std::vector<std::string>& names, std::source_location location = std::source_location::current()) {
+    const std::string root = "/anyps5-glob-test/";
+    std::vector<std::string> expected;
+    for (const std::string& name : names) expected.push_back(root + name);
     TestGlob glob{};
-    bool thrown = false;
-    try {
-        glob_nid_postfix("/anyps5-glob-test/a1.txt", GlobUnknown, nullptr, &glob);
-    } catch (const std::exception&) {
-        thrown = true;
-    }
-    Require(thrown);
+    Require(glob_nid_postfix((root + pattern).c_str(), GlobBrace | flags, nullptr, &glob) == (names.empty() ? GlobNomatch : 0), location);
+    const bool unmatched = (flags & (GlobNocheck | GlobNomagic)) != 0 && names == std::vector<std::string>{pattern};
+    Require(Paths(glob) == expected && glob.matchc == (unmatched ? 0 : names.size()), location);
+    globfree_nid_postfix(&glob);
+}
+
+void TestBraceChoices() {
+    RequireBrace("{a1,a2}.txt", 0, {"a1.txt", "a2.txt"});
+    RequireBrace("{a1}.txt", 0, {"a1.txt"});
+    RequireBrace("a{1,2}.{txt,log}", 0, {"a1.txt", "a2.txt"});
+    RequireBrace("{b.log,a{1,2}.txt}", 0, {"a1.txt", "a2.txt", "b.log"});
+    RequireBrace("{dir1/x,a1}.txt", 0, {"a1.txt", "dir1/x.txt"});
+    RequireBrace("{b*,a?.txt}", 0, {"a1.txt", "a2.txt", "b.log"});
+    RequireBrace("a1.txt{,.bak}", 0, {"a1.txt"});
+    RequireBrace("{a1.txt,dir1/}", 0, {"a1.txt", "dir1/"});
+    RequireBrace("a1.txt", 0, {"a1.txt"});
+}
+
+void TestBraceOrder() {
+    RequireBrace("{b.log,a2.txt,a1.txt}", 0, {"a1.txt", "a2.txt", "b.log"});
+    RequireBrace("{b.log,a2.txt,a1.txt}", GlobNosort, {"b.log", "a2.txt", "a1.txt"});
+    RequireBrace("{a1,a1}.txt", 0, {"a1.txt", "a1.txt"});
+}
+
+void TestBraceLiterals() {
+    RequireBrace("\\{a1,a2\\}.md", 0, {"{a1,a2}.md"});
+    RequireBrace("{a1\\,a2,b}.log", 0, {"b.log"});
+    RequireBrace("{a1,a2.txt", 0, {});
+    RequireBrace("{open", 0, {"{open"});
+    RequireBrace("a}b", GlobNocheck, {"a}b"});
+    RequireBrace("x,y}", GlobNocheck, {"x,y}"});
+    RequireBrace("{a[1,2].txt,b.log}", 0, {"a1.txt", "a2.txt", "b.log"});
+    RequireBrace("{a1\\,b}.txt", GlobNoescape, {});
+
+    TestGlob empty{};
+    Require(glob_nid_postfix("{}", GlobBrace | GlobNocheck, nullptr, &empty) == 0);
+    Require(Paths(empty) == std::vector<std::string>{"{}"});
+    globfree_nid_postfix(&empty);
+}
+
+void TestBraceNoMatch() {
+    RequireBrace("{x,y}.none", 0, {});
+    RequireBrace("{x,y}.none", GlobNocheck, {"{x,y}.none"});
+    RequireBrace("{x,a1}.txt", GlobNocheck, {"a1.txt"});
+    RequireBrace("{x,y}.none", GlobNomagic, {"{x,y}.none"});
+    RequireBrace("{x*,y}.none", GlobNomagic, {});
+    RequireBrace("{missing[,other}.none", GlobNomagic, {"{missing[,other}.none"});
+    RequireBrace("{missing[1],other}.none", GlobNomagic, {});
+}
+
+void TestBraceAppend() {
+    TestGlob glob{};
+    Require(glob_nid_postfix("/anyps5-glob-test/b.log", 0, nullptr, &glob) == 0);
+    Require(glob_nid_postfix("/anyps5-glob-test/{a2,a1}.txt", GlobBrace | GlobAppend, nullptr, &glob) == 0);
+    const std::vector<std::string> expected = {"/anyps5-glob-test/b.log", "/anyps5-glob-test/a1.txt", "/anyps5-glob-test/a2.txt"};
+    Require(Paths(glob) == expected && glob.matchc == 2);
+    globfree_nid_postfix(&glob);
+}
+
+void TestQuote() {
+    TestGlob glob{};
+    const char* pattern = "/anyps5-glob-test/a\\1.txt";
+    Require(glob_nid_postfix(pattern, GlobQuote, nullptr, &glob) == 0);
+    Require(Paths(glob) == std::vector<std::string>{"/anyps5-glob-test/a1.txt"});
+    Require((glob.flags & GlobQuote) != 0);
+    globfree_nid_postfix(&glob);
+
+    Require(glob_nid_postfix("/anyps5-glob-test/a\\*.txt", GlobQuote, nullptr, &glob) == GlobNomatch);
+    globfree_nid_postfix(&glob);
+    Require(glob_nid_postfix(pattern, GlobQuote | GlobNoescape, nullptr, &glob) == GlobNomatch);
+    globfree_nid_postfix(&glob);
+}
+
+void TestUnknownBitsAreIgnored() {
+    TestGlob glob{};
+    constexpr int unknown = 0x7fffc000;
+    Require(glob_nid_postfix("/anyps5-glob-test/a*.txt", unknown, nullptr, &glob) == 0);
+    Require(glob.pathc == 2 && glob.flags == (unknown | GlobMagchar));
+    globfree_nid_postfix(&glob);
 }
 
 }
@@ -467,6 +542,8 @@ int main() {
     Create(root / "a2.txt");
     Create(root / "b.log");
     Create(root / ".hidden");
+    Create(root / "{a1,a2}.md");
+    Create(root / "{open");
     Require(std::filesystem::create_directory(root / "dir1"));
     Create(root / "dir1" / "x.txt");
     AddPathAlias_nid_no_patch("/anyps5-glob-test", root.string().c_str());
@@ -488,7 +565,13 @@ int main() {
     TestAppendAndDooffs();
     TestFailedPublishKeepsPreviousResults();
     TestNosortKeepsAllMatches();
-    TestUnsupportedFlagThrows();
+    TestBraceChoices();
+    TestBraceOrder();
+    TestBraceLiterals();
+    TestBraceNoMatch();
+    TestBraceAppend();
+    TestQuote();
+    TestUnknownBitsAreIgnored();
 
     RemovePathAlias_nid_no_patch("/anyps5-glob-test");
     Require(std::filesystem::remove_all(root) > 0);

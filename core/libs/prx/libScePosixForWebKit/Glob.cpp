@@ -64,15 +64,12 @@ constexpr int GlobAltdirfunc = 0x0040;
 constexpr int GlobBrace = 0x0080;
 constexpr int GlobMagchar = 0x0100;
 constexpr int GlobNomagic = 0x0200;
-constexpr int GlobQuote = 0x0400;
 constexpr int GlobTilde = 0x0800;
 constexpr int GlobLimit = 0x1000;
 constexpr int GlobNoescape = 0x2000;
 constexpr int GlobNospace = -1;
 constexpr int GlobAborted = -2;
 constexpr int GlobNomatch = -3;
-constexpr int GlobSupported = GlobAppend | GlobDooffs | GlobErr | GlobMark | GlobNocheck | GlobNosort | GlobAltdirfunc | GlobBrace |
-    GlobMagchar | GlobNomagic | GlobQuote | GlobTilde | GlobLimit | GlobNoescape;
 
 constexpr std::size_t LimitBrace = 128;
 constexpr std::size_t LimitPath = 65536;
@@ -560,7 +557,6 @@ int Publish(GuestGlob& guest, void* pglob, const std::vector<std::string>& match
 
 extern "C" int APS5_VABI glob_nid_postfix(const char* pattern, int flags, int (APS5_VABI *errfunc)(const char*, int), void* pglob) {
     if (pattern == nullptr || pglob == nullptr) throw std::invalid_argument("glob: null pattern or output");
-    if (flags & ~GlobSupported) NotImplemented_nid_no_patch(__func__);
     GuestGlob guest{};
     if (!GuestCopyIn_nid_no_patch(&guest, pglob, sizeof(guest))) return GlobAborted;
     std::string copy;

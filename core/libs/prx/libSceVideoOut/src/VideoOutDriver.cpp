@@ -333,7 +333,7 @@ public:
         request->flipRate = cfg->flipRate;
         if (info.index >= 0) {
             if (limited) require(cfg->buffers[info.index].Occupied(), "EOP flip buffer is not registered");
-            request->reuseTicket = cfg->bufferReuse[info.index].Reserve();
+            else request->ReserveReuseLocked();
         }
         ++queue->reservations;
         ++cfg->flipStatus.flipPendingNum;
@@ -418,13 +418,26 @@ FlipRequest::~FlipRequest() {
     }
 }
 
+void FlipRequest::Submitted() {
+    std::lock_guard lock(cfg->mutex);
+    if (!terminal) ReserveReuseLocked();
+}
+
+void FlipRequest::ReserveReuseLocked() {
+    if (index >= 0 && reuseTicket == 0) reuseTicket = cfg->bufferReuse[index].Reserve();
+}
+
+void FlipRequest::CompleteReuseLocked() noexcept {
+    if (reuseTicket != 0) cfg->bufferReuse[index].Complete(reuseTicket);
+}
+
 bool FlipRequest::ReleaseLocked() noexcept {
     if (!reserved || terminal) return false;
     --cfg->flipStatus.flipPendingNum;
     --queue->reservations;
     if (index >= 0) {
         --cfg->bufferPending[index];
-        cfg->bufferReuse[index].Complete(reuseTicket);
+        CompleteReuseLocked();
     }
     terminal = true;
     if (capture) {
@@ -833,7 +846,7 @@ void VideoOutDriver::triggerEvents(VideoOutConfig& cfg, int eventKind, void* tri
 }
 
 bool VideoOutDriver::SupportsHighFrameRate() {
-    return GetDisplayRefreshRate() >= 120;
+    return GetDisplayRefreshRate() >= VIDEO_OUT_HIGH_FRAME_RATE_DISPLAY_HZ;
 }
 
 int VideoOutDriver::GetDisplayRefreshRate() {
@@ -1032,6 +1045,7 @@ void VideoOutDriver::processFlip(FlipRequest& req) {
 
 void VideoOutDriver::finishFlipLocked(FlipRequest& req) {
     require(req.cfg->flipStatus.count != std::numeric_limits<uint64_t>::max(), "flip counter overflow");
+    if (req.cfg->busType == VIDEO_OUT_BUS_TYPE_HMD2_MAIN) AgcDriverHmdFlip_nid_no_patch(req.index, static_cast<std::uint64_t>(req.flipArg));
     triggerEvents(*req.cfg, VIDEO_OUT_EVENT_FLIP, reinterpret_cast<void*>(req.flipArg));
     ++req.cfg->flipStatus.count;
     KernelGuestInstant instant;
@@ -1054,7 +1068,7 @@ void VideoOutDriver::finishFlipLocked(FlipRequest& req) {
     --req.queue->reservations;
     if (req.index >= 0) {
         --req.cfg->bufferPending[req.index];
-        req.cfg->bufferReuse[req.index].Complete(req.reuseTicket);
+        req.CompleteReuseLocked();
     }
     req.terminal = true;
     req.flipped = true;
@@ -1245,6 +1259,7 @@ void VideoOutDriver::presentLoop(std::stop_token token, std::promise<void>& star
 
             std::vector<HostPause::Change> pauseChanges;
             const bool quit = OnMainThread([&] {
+                if (window.Handle() != nullptr) keyboardInput->UpdateCapture();
                 SDL_Event event;
                 while (SDL_PollEvent(&event)) {
                     const std::unique_ptr<char, decltype(&SDL_free)> extendedText(event.type == SDL_TEXTEDITING_EXT ? event.editExt.text : nullptr, SDL_free);
